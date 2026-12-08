@@ -18,7 +18,7 @@ import type { Database } from '../db/index.js';
 import type { GovernorRegistry } from '../registry/index.js';
 import { parseGetEventsResult } from '../rpc/client.js';
 import { toRawEventRow, type RawEventRow } from '../ingest/normalize.js';
-import { insertRawEvents, persistDecodedEvents, persistProposals } from '../ingest/store.js';
+import { insertRawEvents, persistDecodedEvents, persistProposals, persistVotes } from '../ingest/store.js';
 
 export class ReplayError extends Error {
   override readonly name = 'ReplayError';
@@ -112,6 +112,7 @@ export async function replayFixtureFile(
       options.boundGovernors === undefined ? {} : { boundGovernors: options.boundGovernors },
     );
     await persistProposals(trx, decoded);
+    await persistVotes(trx, decoded);
     return count;
   });
   return {
