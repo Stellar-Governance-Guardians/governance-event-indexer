@@ -17,6 +17,7 @@ describe('migrations', () => {
         '0002_ingest',
         '0003_decode',
         '0004_proposals',
+        '0005_votes',
       ]);
 
       const second = await withDatabase(url, (db) => runMigrations(db));
@@ -40,6 +41,7 @@ describe('migrations', () => {
           'ingest_gaps',
           'proposals',
           'raw_events',
+          'votes',
         ]);
       });
     });

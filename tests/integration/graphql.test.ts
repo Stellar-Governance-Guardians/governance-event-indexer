@@ -179,22 +179,22 @@ describe('not-yet-built resolvers', () => {
       await withDatabase(url, async (db) => {
         await seed(db);
         const ctx = context(db);
-        for (const source of [
-          'query { delegateMetrics(delegate: "G") { votesCast } }',
-          'query { executionImpact(proposalId: "1", governorContract: "C") { estimate } }',
-        ]) {
-          const result = await graphql({ schema, source, contextValue: ctx });
-          // The SDL declares these fields nullable, so graphql-js nulls the
-          // field rather than the whole data object. What matters is that the
-          // resolver raises instead of fabricating an empty result.
-          expect(result.errors?.[0]?.message).toMatch(
-            /is unavailable: decoded governance tables are not populated yet/,
-          );
-          // Non-null SDL fields null the whole data object; nullable ones are
-          // nulled individually. Either way no fabricated value may appear.
-          const data = result.data ?? {};
-          expect(Object.values(data).every((value) => value === null)).toBe(true);
-        }
+        // delegateMetrics is implemented from the votes projection; the only
+        // resolver with no data source yet is executionImpact, which needs a
+        // captured simulation the indexer does not hold.
+        const result = await graphql({
+          schema,
+          source: 'query { executionImpact(proposalId: "1", governorContract: "C") { estimate } }',
+          contextValue: ctx,
+        });
+        // The SDL declares this field nullable, so graphql-js nulls the field
+        // rather than the whole data object. What matters is that the resolver
+        // raises instead of fabricating an empty result.
+        expect(result.errors?.[0]?.message).toMatch(
+          /is unavailable: decoded governance tables are not populated yet/,
+        );
+        const data = result.data ?? {};
+        expect(Object.values(data).every((value) => value === null)).toBe(true);
       });
     });
   });
@@ -245,17 +245,32 @@ describe('indexerHealth resolver', () => {
 describe('vendored SDL contract', () => {
   it('serves every field the vendored governance-v1 SDL declares', () => {
     const typeMap = schema.getTypeMap();
-    for (const name of ['Query', 'NormalizedEvent', 'EventConnection', 'EventEdge', 'PageInfo', 'IndexerHealth']) {
+    for (const name of [
+      'Query',
+      'NormalizedEvent',
+      'EventConnection',
+      'EventEdge',
+      'PageInfo',
+      'IndexerHealth',
+      'DecodedProposal',
+      'ProposalSummary',
+      'ProposalTally',
+      'Vote',
+      'ProposalConnection',
+      'DelegateConnection',
+    ]) {
       const type = typeMap[name];
       expect(type, `${name} is in the served schema`).toBeDefined();
     }
     const query = schema.getQueryType();
     expect(Object.keys(query?.getFields() ?? {}).sort()).toEqual([
       'delegateMetrics',
+      'delegates',
       'events',
       'executionImpact',
       'indexerHealth',
       'proposal',
+      'proposals',
     ]);
   });
 });
