@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -297,7 +297,10 @@ describe('fixture replay', () => {
         .orderBy('ledger')
         .execute();
       expect(decoded).toHaveLength(2);
-      expect(decoded.every((row) => row.parser_version === '0.1.0-alpha.2')).toBe(true);
+      const pinnedVersion = (
+        JSON.parse(readFileSync(`${process.cwd()}/parser.lock`, 'utf8')) as { version: string }
+      ).version;
+      expect(decoded.every((row) => row.parser_version === pinnedVersion)).toBe(true);
       expect(decoded.every((row) => row.decoding === 'UNVERIFIED')).toBe(true);
       expect(decoded[0]!.payload).toMatchObject({ source: 'fixture-replay' });
 
