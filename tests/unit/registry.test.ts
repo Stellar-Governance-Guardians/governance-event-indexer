@@ -43,7 +43,12 @@ describe('loadRegistry', () => {
   it('loads the pinned registry and hash-verifies it', () => {
     const registry = loadRegistry({ root: process.cwd() });
     expect(registry.entries.length).toBeGreaterThanOrEqual(8);
-    expect(registry.lock.commitSha).toBe('ba3bf1a3ee7525215f3d3e919974f8b7fbaf0b74');
+    // The registry and the SDL are pinned to the same parser commit; asserting
+    // equality keeps a half-finished pin bump from passing.
+    const schemaLock = JSON.parse(
+      readFileSync(`${process.cwd()}/schema.lock`, 'utf8'),
+    ) as { commitSha: string };
+    expect(registry.lock.commitSha).toBe(schemaLock.commitSha);
     expect(registry.declaredRetentionWindow).toBe(120960);
   });
 
