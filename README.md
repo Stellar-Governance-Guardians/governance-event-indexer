@@ -184,10 +184,10 @@ on an unreachable pin or upstream drift:
 |---|---|---|
 | [`schema.lock`](schema.lock) | `schemas/governance-v1.graphql` @ parser commit `983e1a97fcb706fdf4beb0f1d1fca322ca509f70` (sha256 `9331737a…`) | `schema/governance-v1.graphql` |
 | [`registry.lock`](registry.lock) | `deployments.json` @ the same parser commit (sha256 `b8c71c34…`) | `deployments.json` |
-| [`parser.lock`](parser.lock) | WASM release asset `sgg-parser-wasm-0.1.0-alpha.2.tgz` (sha256 `65193e43…`, matching the parser's release notes) | `vendor/sgg-parser-wasm-0.1.0-alpha.2.tgz` |
+| [`parser.lock`](parser.lock) | WASM release asset `sgg-parser-wasm-0.1.0-alpha.3.tgz` (sha256 `1869a445…`, matching the parser's release notes) | `vendor/sgg-parser-wasm-0.1.0-alpha.3.tgz` |
 
 Locks are bumped only by a PR that shows the diff and re-runs the checks. The
-vendored WASM is the parser's published **v0.1.0-alpha.2** pre-release; it is
+vendored WASM is the parser's published **v0.1.0-alpha.3** pre-release; it is
 hash-verified here but full decode integration remains planned — see limitations.
 
 ## Not proven / Honest limitations
