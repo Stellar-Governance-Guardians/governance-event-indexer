@@ -36,9 +36,15 @@ const PROPOSALS = `query Proposals($governor: String!) {
       node {
         governor proposalId title state decoding createdLedger
         tally { against for abstain source verified }
-        votes { voter support amount }
       }
     }
+  }
+}`;
+
+const PROPOSAL_DETAIL = `query Proposal($id: String!, $governor: String!) {
+  proposal(proposalId: $id, governorContract: $governor) {
+    tally { against for abstain source verified }
+    votes { voter support amount }
   }
 }`;
 
@@ -116,20 +122,35 @@ describe('replaying the committed seed-v3 corpus', () => {
       const edges = (result.data?.['proposals'] as { edges: { node: Record<string, unknown> }[] }).edges;
       expect(edges).toHaveLength(6);
 
-      const withVotes = edges.filter((e) => (e.node['votes'] as unknown[]).length > 0);
-      expect(withVotes.length).toBeGreaterThan(0);
-      for (const edge of withVotes) {
-        const tally = edge.node['tally'] as Record<string, string>;
+      let proposalsWithVotes = 0;
+      for (const edge of edges) {
+        const detail = await graphql({
+          schema,
+          source: PROPOSAL_DETAIL,
+          contextValue: context(db),
+          variableValues: {
+            id: String(edge.node['proposalId']),
+            governor: SEED_V3_GOVERNOR,
+          },
+        });
+        expect(detail.errors).toBeUndefined();
+        const proposal = detail.data?.['proposal'] as {
+          tally: Record<string, string> | null;
+          votes: { support: string; amount: string }[];
+        };
+        if (proposal.votes.length === 0) continue;
+        proposalsWithVotes += 1;
+        const tally = proposal.tally!;
         expect(tally['source']).toBe('EVENT_SUM');
         expect(tally['verified']).toBe(true);
         // Tally equals the sum of this proposal's own votes.
-        const proposalVotes = edge.node['votes'] as { support: string; amount: string }[];
         const sum = { FOR: 0n, AGAINST: 0n, ABSTAIN: 0n } as Record<string, bigint>;
-        for (const v of proposalVotes) sum[v.support] = (sum[v.support] ?? 0n) + BigInt(v.amount);
+        for (const v of proposal.votes) sum[v.support] = (sum[v.support] ?? 0n) + BigInt(v.amount);
         expect(tally['for']).toBe(sum['FOR']?.toString() ?? '0');
         expect(tally['against']).toBe(sum['AGAINST']?.toString() ?? '0');
         expect(tally['abstain']).toBe(sum['ABSTAIN']?.toString() ?? '0');
       }
+      expect(proposalsWithVotes).toBeGreaterThan(0);
     });
   });
 
