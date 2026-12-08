@@ -18,7 +18,7 @@ import type { Database } from '../db/index.js';
 import type { GovernorRegistry } from '../registry/index.js';
 import { parseGetEventsResult } from '../rpc/client.js';
 import { toRawEventRow, type RawEventRow } from '../ingest/normalize.js';
-import { insertRawEvents, persistDecodedEvents, persistProposals } from '../ingest/store.js';
+import { insertRawEvents, persistDecodedEvents, persistProposals, persistVotes } from '../ingest/store.js';
 
 export class ReplayError extends Error {
   override readonly name = 'ReplayError';
@@ -37,6 +37,13 @@ export interface ReplayFileOutcome {
 export interface ReplayOptions {
   /** Proceed even if a fixture references a contract outside the registry. */
   allowUnregistered?: boolean;
+  /**
+   * Governor contract ids whose events should be decoded through the Script3
+   * adapter bound to that contract, even though they are not in the pinned
+   * registry. Explicit input: replay never infers which adapter owns a
+   * contract it does not pin.
+   */
+  boundGovernors?: readonly string[];
 }
 
 function parseFixture(raw: string, file: string): ReturnType<typeof parseGetEventsResult> {
@@ -49,7 +56,11 @@ function parseFixture(raw: string, file: string): ReturnType<typeof parseGetEven
   if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) {
     throw new ReplayError(`${file}: expected a JSON-RPC response object`);
   }
-  const result = (doc as { result?: unknown }).result;
+  // Two envelopes are accepted, both verbatim RPC bytes: a bare JSON-RPC
+  // response (`result`) and the parser repo's capture record, which keeps the
+  // response under `response` next to the request that produced it.
+  const envelope = doc as { result?: unknown; response?: { result?: unknown } };
+  const result = envelope.result ?? envelope.response?.result;
   if (result === undefined) {
     throw new ReplayError(`${file}: missing "result" — not a raw getEvents response`);
   }
@@ -69,7 +80,12 @@ export async function replayFixtureFile(
     throw new ReplayError(`${filePath}: cannot read (${err instanceof Error ? err.message : String(err)})`);
   }
   const parsed = parseFixture(bytes, filePath);
-  const registered = new Set(registry.entries.map((e) => e.contractId));
+  // Binding a governor also admits its contract for this run: the operator just
+  // declared which contract that id is, which is what registration decides.
+  const registered = new Set([
+    ...registry.entries.map((e) => e.contractId),
+    ...(options.boundGovernors ?? []),
+  ]);
 
   const skipped = new Set<string>();
   const rows: RawEventRow[] = [];
@@ -90,8 +106,13 @@ export async function replayFixtureFile(
 
   const inserted = await db.transaction().execute(async (trx) => {
     const count = await insertRawEvents(trx, rows);
-    const decoded = await persistDecodedEvents(trx, rows);
+    const decoded = await persistDecodedEvents(
+      trx,
+      rows,
+      options.boundGovernors === undefined ? {} : { boundGovernors: options.boundGovernors },
+    );
     await persistProposals(trx, decoded);
+    await persistVotes(trx, decoded);
     return count;
   });
   return {

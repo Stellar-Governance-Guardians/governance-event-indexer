@@ -116,6 +116,9 @@ export function parseRpcEvent(raw: unknown, index: number): RpcEvent {
     txHash: requireString(raw, 'txHash', ctx),
     inSuccessfulContractCall: (() => {
       const v = raw['inSuccessfulContractCall'];
+      // Soroban RPC omits this field for successful calls on some responses.
+      // Preserve the API's documented default while still rejecting malformed values.
+      if (v === undefined) return true;
       if (typeof v !== 'boolean') throw new RpcError(`${ctx}: "inSuccessfulContractCall" must be boolean`);
       return v;
     })(),

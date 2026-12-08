@@ -15,10 +15,12 @@ import { replayFixtureDir, ReplayError } from './replay/run.js';
  *   migrate              apply all pending migrations (forward-only)
  *   ingest [--once]      catch up raw_events from the RPC for every
  *                        registered contract (windows <= 1000 ledgers)
- *   replay <dir> [--allow-unregistered]
+ *   replay <dir> [--allow-unregistered] [--governor <C...>]...
  *                        replay committed raw getEvents fixtures through the
  *                        same code path, tagged source=fixture-replay.
- *                        Never touches cursors.
+ *                        --governor binds the Script3 adapter to that contract
+ *                        id for events from it; repeatable. Never touches
+ *                        cursors.
  */
 
 const USAGE = `usage: node dist/cli.js <command> [args]
@@ -27,9 +29,11 @@ commands:
   migrate                        apply all pending migrations to $DATABASE_URL (forward-only)
   ingest [--once]                ingest raw events from the RPC for every registered
                                  contract; --once stops after one window per contract
-  replay <dir> [--allow-unregistered]
+  replay <dir> [--allow-unregistered] [--governor <C...>]...
                                  replay committed raw getEvents *.json fixtures through
                                  the same normalization path (source=fixture-replay);
+                                 --governor decodes that contract through the Script3
+                                 adapter bound to it (repeatable; explicit, never inferred);
                                  does not read or advance ingest cursors
 
 environment:
@@ -42,6 +46,20 @@ environment:
 
 function hasFlag(argv: string[], flag: string): boolean {
   return argv.includes(flag);
+}
+
+/** Every `--governor <id>` value, in order. Missing values are an error. */
+function governorFlags(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] !== '--governor') continue;
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith('--')) {
+      throw new Error('--governor needs a contract id');
+    }
+    out.push(value);
+  }
+  return out;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -93,6 +111,7 @@ async function main(argv: string[]): Promise<number> {
       await runMigrations(db);
       return replayFixtureDir(db, dir, registry, {
         allowUnregistered: hasFlag(argv, '--allow-unregistered'),
+        boundGovernors: governorFlags(argv),
       });
     });
     process.stdout.write(`${JSON.stringify(outcomes, null, 2)}\n`);

@@ -7,7 +7,7 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database, EventSource } from '../db/index.js';
 import type { RawEventRow } from './normalize.js';
-import { decodeStoredEvent, type DecodedEventRecord } from '../parser/wasm.js';
+import { decodeStoredEvent, type DecodeOptions, type DecodedEventRecord } from '../parser/wasm.js';
 import { projectProposal, projectProposalState, projectVote } from './project.js';
 
 export type Db = Kysely<Database> | Transaction<Database>;
@@ -53,7 +53,10 @@ export interface StoredDecode {
  * and the proposal projection, so the two can never disagree about what one
  * event decoded to.
  */
-export function buildDecodeRecords(rows: readonly RawEventRow[]): StoredDecode[] {
+export function buildDecodeRecords(
+  rows: readonly RawEventRow[],
+  options: DecodeOptions = {},
+): StoredDecode[] {
   const unique = new Map<string, RawEventRow>();
   for (const row of rows) unique.set(`${row.ledger}|${row.tx_hash}|${row.op_index}|${row.event_index}`, row);
   return [...unique.values()].map((raw) => ({
@@ -65,12 +68,16 @@ export function buildDecodeRecords(rows: readonly RawEventRow[]): StoredDecode[]
       topics: raw.topics,
       value: raw.value,
       source: raw.source,
-    }),
+    }, options),
   }));
 }
 
-export async function persistDecodedEvents(db: Db, rows: readonly RawEventRow[]): Promise<StoredDecode[]> {
-  const records = buildDecodeRecords(rows);
+export async function persistDecodedEvents(
+  db: Db,
+  rows: readonly RawEventRow[],
+  options: DecodeOptions = {},
+): Promise<StoredDecode[]> {
+  const records = buildDecodeRecords(rows, options);
   if (records.length === 0) return [];
   await db
     .insertInto('decoded_events')
