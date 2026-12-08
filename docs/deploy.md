@@ -44,8 +44,8 @@ at the pinned parser version and carry the governor-shape reason.
 
 `maskedErrors` is enabled. Unexpected failures (a bug, a driver error) return
 `INTERNAL_SERVER_ERROR` with `extensions.unexpected: true` and no stack. Every
-intentional failure — `proposal`, `delegateMetrics` and `executionImpact` while
-their tables are unpopulated, an invalid page size, an invalid cursor — is
+intentional failure — `executionImpact` while no captured simulation exists, an
+unknown proposal state, an invalid page size, an invalid cursor — is
 raised as a `GraphQLError`, which GraphQL Yoga passes through unmasked, so the
 exact reason stays readable to the client. Do not replace this with a blanket
 `false`: that leaks internals whenever something unexpected fails.
