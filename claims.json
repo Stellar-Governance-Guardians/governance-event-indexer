@@ -4,7 +4,9 @@
     {
       "id": "node-24-engine",
       "claim": "the package requires Node >= 24",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "grep -q '\"node\": \">=24\"' package.json"
@@ -13,7 +15,9 @@
     {
       "id": "devcontainer-node-24",
       "claim": "the devcontainer provisions Node 24 (with docker-in-docker, Postgres client and gitleaks)",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "grep -q 'features/node:1' .devcontainer/devcontainer.json && grep -q '\"version\": \"24\"' .devcontainer/devcontainer.json && grep -q 'docker-in-docker' .devcontainer/devcontainer.json && grep -q 'postgresql-client' .devcontainer/devcontainer.json && grep -q 'gitleaks' .devcontainer/post-create.sh"
@@ -22,7 +26,9 @@
     {
       "id": "postgres-16-compose",
       "claim": "docker-compose.yml pins postgres:16",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "grep -q 'image: postgres:16' docker-compose.yml"
@@ -31,7 +37,9 @@
     {
       "id": "strict-typecheck",
       "claim": "tsc --noEmit passes under the strict flag set",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "npm run typecheck"
@@ -40,7 +48,9 @@
     {
       "id": "eslint-clean",
       "claim": "eslint . passes",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "npm run lint"
@@ -49,7 +59,9 @@
     {
       "id": "unit-tests",
       "claim": "unit tests pass offline (no database, no network)",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "npm run test:unit"
@@ -58,7 +70,9 @@
     {
       "id": "integration-migrations-from-empty",
       "claim": "forward-only migrations apply from an empty database, are idempotent, and round-trip through Postgres — local Postgres only, no testnet (requires DATABASE_URL)",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": true,
       "check": {
         "cmd": "if [ -z \"${DATABASE_URL+x}\" ]; then echo \"SKIP  postgres not running (DATABASE_URL not set)\"; exit 0; fi; npm run test:integration"
@@ -67,7 +81,9 @@
     {
       "id": "ingestion-integration",
       "claim": "the full ingestion lifecycle passes against Postgres: <=1000-ledger windows, idempotent keyed upserts, restart-safety convergence, explicit retention gaps, and fixture replay tagged source=fixture-replay — local Postgres only, no testnet",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": true,
       "check": {
         "cmd": "if [ -z \"${DATABASE_URL+x}\" ]; then echo \"SKIP  postgres not running (DATABASE_URL not set)\"; exit 0; fi; npm run test:integration"
@@ -76,7 +92,10 @@
     {
       "id": "no-fixture-imports-in-src",
       "claim": "production code in src/ never references fixtures (charter rule 1)",
-      "statedIn": ["README.md", "CONTRIBUTING.md"],
+      "statedIn": [
+        "README.md",
+        "CONTRIBUTING.md"
+      ],
       "online": false,
       "check": {
         "cmd": "! grep -rn 'fixtures/' src/ --include='*.ts'"
@@ -85,7 +104,9 @@
     {
       "id": "license-mit",
       "claim": "LICENSE is the MIT license, copyright 2026 Stellar-Governance-Guardians",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "head -1 LICENSE | grep -q 'MIT License' && grep -q 'Copyright (c) 2026 Stellar-Governance-Guardians' LICENSE"
@@ -94,7 +115,9 @@
     {
       "id": "gitleaks-pinned",
       "claim": "gitleaks 8.30.1 is pinned in the devcontainer bootstrap and the CI gate",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "grep -q 'GITLEAKS_VERSION=\"8.30.1\"' .devcontainer/post-create.sh && grep -q 'zricethezav/gitleaks:v8.30.1' .github/workflows/ci.yml"
@@ -103,7 +126,9 @@
     {
       "id": "pr-gate-offline",
       "claim": "the PR-gate workflow (.github/workflows/ci.yml) never contacts the testnet (no RPC endpoint appears in it)",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "! grep -rn 'soroban-testnet' .github/workflows/ci.yml"
@@ -112,7 +137,9 @@
     {
       "id": "ci-check-names",
       "claim": "CI defines the two required checks documented in CONTRIBUTING.md: 'charter rules' and 'typecheck / lint / unit / integration / build'",
-      "statedIn": ["CONTRIBUTING.md"],
+      "statedIn": [
+        "CONTRIBUTING.md"
+      ],
       "online": false,
       "check": {
         "cmd": "grep -q 'name: charter rules' .github/workflows/ci.yml && grep -q 'name: typecheck / lint / unit / integration / build' .github/workflows/ci.yml"
@@ -121,7 +148,9 @@
     {
       "id": "pins-match",
       "claim": "every vendored artifact (SDL, deployment registry, parser WASM asset) hash-matches its pin file (schema.lock / registry.lock / parser.lock), offline",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "node scripts/check-pins.mjs"
@@ -130,16 +159,20 @@
     {
       "id": "pin-commit-sha",
       "claim": "the parser commit SHA shown in README's pin table is the SHA recorded in schema.lock and registry.lock (README must be updated in the same PR that bumps a pin)",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
-        "cmd": "grep -q ba3bf1a3ee7525215f3d3e919974f8b7fbaf0b74 schema.lock && grep -q ba3bf1a3ee7525215f3d3e919974f8b7fbaf0b74 registry.lock && grep -q ba3bf1a3ee7525215f3d3e919974f8b7fbaf0b74 README.md"
+        "cmd": "sha=$(grep -o '\"commitSha\": \"[a-f0-9]*\"' schema.lock | cut -d'\"' -f4) && grep -q \"$sha\" registry.lock && grep -q \"$sha\" README.md"
       }
     },
     {
       "id": "nightly-pins-workflow",
       "claim": "a nightly/manual workflow runs the online pin check (--online) and is not part of the PR gate",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "grep -q 'check-pins.mjs --online' .github/workflows/nightly-pins.yml && ! grep -q 'pull_request' .github/workflows/nightly-pins.yml"
@@ -148,7 +181,9 @@
     {
       "id": "pin-urls-reachable",
       "claim": "the pinned upstream parser URLs (raw SDL, raw registry, WASM release asset) resolve and hash-match the locks byte-for-byte",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": true,
       "check": {
         "cmd": "node scripts/check-pins.mjs --online"
@@ -157,7 +192,10 @@
     {
       "id": "replay-fixture-pinned",
       "claim": "the replay fixture is byte-identical (sha256) to the parser repo's raw getEvents capture at the pinned commit",
-      "statedIn": ["README.md", "tests/fixtures/README.md"],
+      "statedIn": [
+        "README.md",
+        "tests/fixtures/README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "echo 'f6da47ea6873e362bb6ce88c1ca25bfe6ed4b198c03a22854597609a0b4d2b25  tests/fixtures/replay/phase1-fixture-events.json' | sha256sum -c -"
@@ -166,7 +204,9 @@
     {
       "id": "ingestion-integration",
       "claim": "the full ingestion lifecycle passes against Postgres: <=1000-ledger windows, idempotent keyed upserts, restart-safety convergence, explicit retention gaps, and fixture replay tagged source=fixture-replay — local Postgres only, no testnet",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": false,
       "check": {
         "cmd": "npm run test:integration"
@@ -175,7 +215,9 @@
     {
       "id": "proposal-projection",
       "claim": "a verified proposal_created projects into the proposals table, the proposal query serves the pinned parser's calls and risk classifications verbatim, re-projection is idempotent, an unknown proposal returns null, and a risk tier outside the vendored SDL fails loudly — local Postgres only, no testnet",
-      "statedIn": ["README.md"],
+      "statedIn": [
+        "README.md"
+      ],
       "online": true,
       "check": {
         "cmd": "if [ -z \"${DATABASE_URL+x}\" ]; then echo \"SKIP  postgres not running (DATABASE_URL not set)\"; exit 0; fi; npx vitest run --config vitest.integration.config.ts tests/integration/proposals.test.ts"
