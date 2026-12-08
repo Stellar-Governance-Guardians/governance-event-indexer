@@ -211,6 +211,14 @@ describe('response validation', () => {
     expect(() => parseRpcEvent({ ...rawEvent(), ledger: 'ten' }, 0)).toThrow(/invalid "ledger"/);
   });
 
+  it('treats an omitted inSuccessfulContractCall field as a successful call', () => {
+    const { inSuccessfulContractCall: _ignored, ...eventWithoutCallStatus } = rawEvent();
+    expect(parseRpcEvent(eventWithoutCallStatus, 0).inSuccessfulContractCall).toBe(true);
+    expect(() =>
+      parseRpcEvent({ ...eventWithoutCallStatus, inSuccessfulContractCall: null }, 0),
+    ).toThrow(/must be boolean/);
+  });
+
   it('parses getHealth with the retention window', () => {
     const h = parseHealthResult({
       status: 'healthy',
