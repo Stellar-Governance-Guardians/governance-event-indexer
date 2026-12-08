@@ -106,9 +106,11 @@ export async function replayFixtureFile(
 
   const inserted = await db.transaction().execute(async (trx) => {
     const count = await insertRawEvents(trx, rows);
-    const decoded = await persistDecodedEvents(trx, rows, {
-      boundGovernors: options.boundGovernors,
-    });
+    const decoded = await persistDecodedEvents(
+      trx,
+      rows,
+      options.boundGovernors === undefined ? {} : { boundGovernors: options.boundGovernors },
+    );
     await persistProposals(trx, decoded);
     return count;
   });
