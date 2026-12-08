@@ -4,7 +4,7 @@ import { createServerAdapter } from '@whatwg-node/server';
 import { createSchema, createYoga } from 'graphql-yoga';
 import { GraphQLError, GraphQLScalarType, Kind, type GraphQLSchema } from 'graphql';
 import { sql, type Kysely } from 'kysely';
-import type { Database } from '../db/index.js';
+import type { Database, ProposalState } from '../db/index.js';
 import { hasOpenGaps } from '../ingest/store.js';
 import type { HealthResult, SorobanRpcClient } from '../rpc/client.js';
 
@@ -41,6 +41,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const RISK_TIERS = new Set(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNVERIFIED']);
+
+const PROPOSAL_STATES: readonly ProposalState[] = [
+  'OPEN',
+  'SUCCESSFUL',
+  'DEFEATED',
+  'EXPIRED',
+  'EXECUTED',
+  'CANCELED',
+  'UNVERIFIED',
+];
 
 /**
  * Map one parser `DecodedCall` (snake_case, `matched_rule`) onto the vendored
@@ -84,14 +94,95 @@ function toGraphqlCall(value: unknown) {
   };
 }
 
-/** Map a `proposals` row onto the SDL's `DecodedProposal`. */
-function toGraphqlProposal(row: {
-  governor: string;
-  proposal_id: string;
-  proposer: string | null;
-  calls: unknown;
+/** Risk flags for a proposal: the union of its calls' classifications, deduplicated. */
+function riskFlagsOf(calls: readonly unknown[]) {
+  const seen = new Map<string, { tier: string; matchedRule: string; verified: boolean }>();
+  for (const call of calls) {
+    const mapped = toGraphqlCall(call);
+    const key = `${mapped.risk.tier}|${mapped.risk.matchedRule}`;
+    if (!seen.has(key)) {
+      seen.set(key, {
+        tier: mapped.risk.tier,
+        matchedRule: mapped.risk.matchedRule,
+        verified: mapped.risk.verified,
+      });
+    }
+  }
+  return [...seen.values()];
+}
+
+interface VoteRow {
+  voter: string;
+  support: string;
+  amount: string;
+  ledger: number;
+  tx_hash: string;
+  source: string;
   decoding: 'VERIFIED' | 'UNVERIFIED';
-}) {
+}
+
+/**
+ * Tally = the arithmetic sum of the proposal's verified votes, per support.
+ *
+ * There is no chain read in the indexer, so the source is EVENT_SUM and it is
+ * only `verified` when every contributing vote decoded as VERIFIED. A tally
+ * is never synthesized: with no votes the counts are '0' and the source says
+ * EVENT_SUM, which the caller can distinguish from a captured chain read.
+ */
+function tallyOf(votes: readonly VoteRow[]) {
+  let against = 0n;
+  let forVotes = 0n;
+  let abstain = 0n;
+  let allVerified = true;
+  for (const vote of votes) {
+    if (vote.decoding !== 'VERIFIED') {
+      allVerified = false;
+      continue;
+    }
+    const amount = BigInt(vote.amount);
+    if (vote.support === 'AGAINST') against += amount;
+    else if (vote.support === 'FOR') forVotes += amount;
+    else if (vote.support === 'ABSTAIN') abstain += amount;
+    else allVerified = false;
+  }
+  return {
+    against: against.toString(),
+    for: forVotes.toString(),
+    abstain: abstain.toString(),
+    source: 'EVENT_SUM' as const,
+    verified: allVerified,
+  };
+}
+
+function toGraphqlVote(row: VoteRow) {
+  return {
+    voter: row.voter,
+    support: row.support,
+    amount: row.amount,
+    ledger: row.ledger,
+    txHash: row.tx_hash,
+    source: row.source,
+    decoding: row.decoding,
+  };
+}
+
+/** Map a `proposals` row onto the SDL's `DecodedProposal`. */
+function toGraphqlProposal(
+  row: {
+    governor: string;
+    proposal_id: string;
+    proposer: string | null;
+    title: string | null;
+    description: string | null;
+    state: string;
+    created_ledger: number;
+    vote_start: number | null;
+    vote_end: number | null;
+    calls: unknown;
+    decoding: 'VERIFIED' | 'UNVERIFIED';
+  },
+  votes: readonly VoteRow[],
+) {
   if (!Array.isArray(row.calls)) {
     throw new GraphQLError('proposals.calls is not a JSON array');
   }
@@ -101,7 +192,75 @@ function toGraphqlProposal(row: {
     proposer: row.proposer,
     calls: row.calls.map(toGraphqlCall),
     decoding: row.decoding,
+    title: row.title,
+    description: row.description,
+    state: row.state,
+    createdLedger: row.created_ledger,
+    voteStart: row.vote_start,
+    voteEnd: row.vote_end,
+    tally: votes.length === 0 ? null : tallyOf(votes),
+    votes: votes.map(toGraphqlVote),
+    riskFlags: riskFlagsOf(row.calls),
   };
+}
+
+function toGraphqlProposalSummary(row: {
+  governor: string;
+  contract_id: string;
+  proposal_id: string;
+  title: string | null;
+  state: string;
+  created_ledger: number;
+  calls: unknown;
+  decoding: 'VERIFIED' | 'UNVERIFIED';
+}) {
+  if (!Array.isArray(row.calls)) {
+    throw new GraphQLError('proposals.calls is not a JSON array');
+  }
+  return {
+    governor: row.governor,
+    governorContract: row.contract_id,
+    proposalId: row.proposal_id,
+    title: row.title,
+    state: row.state,
+    createdLedger: row.created_ledger,
+    decoding: row.decoding,
+    tally: null,
+    riskFlags: riskFlagsOf(row.calls),
+  };
+}
+
+/** Keyset cursor for the proposals list: (created_ledger, contract_id, proposal_id). */
+type ProposalCursor = { ledger: number; contractId: string; proposalId: string };
+
+function encodeProposalCursor(c: ProposalCursor): string {
+  return Buffer.from(JSON.stringify([c.ledger, c.contractId, c.proposalId]), 'utf8').toString(
+    'base64url',
+  );
+}
+
+function parseProposalCursor(after: string | null | undefined): ProposalCursor | undefined {
+  if (after === null || after === undefined || after === '') return undefined;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(after, 'base64url').toString('utf8'));
+  } catch {
+    throw new GraphQLError('after is not a valid proposal cursor');
+  }
+  if (
+    !Array.isArray(decoded) ||
+    decoded.length !== 3 ||
+    typeof decoded[0] !== 'number' ||
+    !Number.isSafeInteger(decoded[0]) ||
+    decoded[0] < 0 ||
+    typeof decoded[1] !== 'string' ||
+    decoded[1] === '' ||
+    typeof decoded[2] !== 'string' ||
+    decoded[2] === ''
+  ) {
+    throw new GraphQLError('after is not a valid proposal cursor');
+  }
+  return { ledger: decoded[0], contractId: decoded[1], proposalId: decoded[2] };
 }
 
 /** The stable key a keyset cursor is built from. Ordering matches the index. */
@@ -174,6 +333,63 @@ function missingDecodedEvent(row: {
     payload: { rawTopics: topics, rawValue: row.value, source: row.source, reason: 'decode record missing' },
     decoding: 'UNVERIFIED' as const,
   };
+}
+
+interface DelegateSeed {
+  address: string;
+  votesCast: number;
+  lastVoteLedger: number;
+}
+
+/**
+ * Delegate metrics as raw counts plus a published denominator.
+ *
+ * - votesCast: verified `vote_cast` rows for this address.
+ * - proposalsEligible: proposals in the same governor(s) that already existed
+ *   at this delegate's last observed vote ledger. That is the observed
+ *   participation window, not a claim about snapshot voting power.
+ * - participationRatio: votesCast / proposalsEligible, null when the
+ *   denominator is zero (never 0/0 reported as 0).
+ * - delegatedPower: 'unverified'. The indexer does not read the votes
+ *   contract, so it has no checkpointed power to report. It is a literal, not
+ *   a zero or a guess, and the published formula page says why.
+ */
+async function delegateMetricsFor(db: Kysely<Database>, seeds: readonly DelegateSeed[]) {
+  if (seeds.length === 0) return [];
+  const addresses = seeds.map((s) => s.address);
+  const voterContracts = await db
+    .selectFrom('votes')
+    .select(['voter', 'contract_id'])
+    .distinct()
+    .where('voter', 'in', addresses)
+    .execute();
+  const contracts = [...new Set(voterContracts.map((r) => r.contract_id))];
+  const proposals =
+    contracts.length === 0
+      ? []
+      : await db
+          .selectFrom('proposals')
+          .select(['contract_id', 'proposal_id', 'created_ledger'])
+          .where('contract_id', 'in', contracts)
+          .execute();
+
+  return seeds.map((seed) => {
+    const own = new Set(
+      voterContracts.filter((r) => r.voter === seed.address).map((r) => r.contract_id),
+    );
+    const eligible = new Set(
+      proposals
+        .filter((p) => own.has(p.contract_id) && p.created_ledger <= seed.lastVoteLedger)
+        .map((p) => `${p.contract_id}:${p.proposal_id}`),
+    ).size;
+    return {
+      delegate: seed.address,
+      votesCast: seed.votesCast,
+      proposalsEligible: eligible,
+      participationRatio: eligible > 0 ? seed.votesCast / eligible : null,
+      delegatedPower: 'unverified',
+    };
+  });
 }
 
 export function buildGraphqlSchema(typeDefs: string): GraphQLSchema {
@@ -261,14 +477,192 @@ export function buildGraphqlSchema(typeDefs: string): GraphQLSchema {
           // does not exist returns null; it is never synthesized from events.
           const row = await context.db
             .selectFrom('proposals')
-            .select(['governor', 'proposal_id', 'proposer', 'calls', 'decoding'])
+            .select([
+              'governor',
+              'proposal_id',
+              'proposer',
+              'title',
+              'description',
+              'state',
+              'created_ledger',
+              'vote_start',
+              'vote_end',
+              'calls',
+              'decoding',
+            ])
             .where('contract_id', '=', args.governorContract)
             .where('proposal_id', '=', args.proposalId)
             .executeTakeFirst();
-          return row === undefined ? null : toGraphqlProposal(row);
+          if (row === undefined) return null;
+          const votes = await context.db
+            .selectFrom('votes')
+            .select(['voter', 'support', 'amount', 'ledger', 'tx_hash', 'source', 'decoding'])
+            .where('contract_id', '=', args.governorContract)
+            .where('proposal_id', '=', args.proposalId)
+            .orderBy('ledger')
+            .orderBy('voter')
+            .execute();
+          return toGraphqlProposal(row, votes);
+        },
+        proposals: async (
+          _root: unknown,
+          args: {
+            governorContract?: string | null;
+            state?: string | null;
+            first?: number | null;
+            after?: string | null;
+          },
+          context: GraphqlContext,
+        ) => {
+          const first = args.first ?? 50;
+          if (!Number.isSafeInteger(first) || first < 1 || first > 100) {
+            throw new GraphQLError('first must be an integer between 1 and 100');
+          }
+          const after = parseProposalCursor(args.after);
+          let query = context.db
+            .selectFrom('proposals')
+            .select([
+              'governor',
+              'contract_id',
+              'proposal_id',
+              'title',
+              'state',
+              'created_ledger',
+              'calls',
+              'decoding',
+            ])
+            .orderBy('created_ledger', 'desc')
+            .orderBy('contract_id')
+            .orderBy('proposal_id')
+            .limit(first + 1);
+          if (after !== undefined) {
+            query = query.where(
+              sql<boolean>`(proposals.created_ledger, proposals.contract_id, proposals.proposal_id) < (${after.ledger}, ${after.contractId}, ${after.proposalId})`,
+            );
+          }
+          if (args.governorContract !== null && args.governorContract !== undefined) {
+            query = query.where('contract_id', '=', args.governorContract);
+          }
+          if (args.state !== null && args.state !== undefined) {
+            const state = args.state.toUpperCase();
+            if (!PROPOSAL_STATES.includes(state as ProposalState)) {
+              throw new GraphQLError(`unknown proposal state: ${args.state}`);
+            }
+            query = query.where('state', '=', state as ProposalState);
+          }
+          const rows = await query.execute();
+          const hasNextPage = rows.length > first;
+          const page = rows.slice(0, first);
+          const last = page[page.length - 1];
+          return {
+            edges: page.map((row) => ({
+              cursor: encodeProposalCursor({
+                ledger: row.created_ledger,
+                contractId: row.contract_id,
+                proposalId: row.proposal_id,
+              }),
+              node: toGraphqlProposalSummary(row),
+            })),
+            pageInfo: {
+              hasNextPage,
+              endCursor: last === undefined
+                ? null
+                : encodeProposalCursor({
+                    ledger: last.created_ledger,
+                    contractId: last.contract_id,
+                    proposalId: last.proposal_id,
+                  }),
+            },
+          };
+        },
+        delegates: async (
+          _root: unknown,
+          args: { first?: number | null; after?: string | null },
+          context: GraphqlContext,
+        ) => {
+          const first = args.first ?? 50;
+          if (!Number.isSafeInteger(first) || first < 1 || first > 100) {
+            throw new GraphQLError('first must be an integer between 1 and 100');
+          }
+          const after = args.after ?? undefined;
+          if (after !== undefined && after !== '') {
+            // Delegates are ordered by address, so the cursor is the address itself.
+            let decoded: unknown;
+            try {
+              decoded = JSON.parse(Buffer.from(after, 'base64url').toString('utf8'));
+            } catch {
+              throw new GraphQLError('after is not a valid delegate cursor');
+            }
+            if (typeof decoded !== 'string' || decoded === '') {
+              throw new GraphQLError('after is not a valid delegate cursor');
+            }
+          }
+          const cursorAddress =
+            after === undefined || after === ''
+              ? undefined
+              : (JSON.parse(Buffer.from(after, 'base64url').toString('utf8')) as string);
+          let query = context.db
+            .selectFrom('votes')
+            .select(({ fn }) => [
+              'voter',
+              fn.countAll<number>().as('votes_cast'),
+              fn.max('ledger').as('last_vote_ledger'),
+            ])
+            .groupBy('voter')
+            .orderBy('voter')
+            .limit(first + 1);
+          if (cursorAddress !== undefined) query = query.where('voter', '>', cursorAddress);
+          const rows = await query.execute();
+          const hasNextPage = rows.length > first;
+          const page = rows.slice(0, first);
+          const metrics = await delegateMetricsFor(
+            context.db,
+            page.map((row) => ({
+              address: row.voter,
+              votesCast: Number(row.votes_cast),
+              lastVoteLedger: Number(row.last_vote_ledger ?? 0),
+            })),
+          );
+          const last = page[page.length - 1];
+          return {
+            edges: metrics.map((node, index) => ({
+              cursor: Buffer.from(JSON.stringify(page[index]!.voter), 'utf8').toString('base64url'),
+              node,
+            })),
+            pageInfo: {
+              hasNextPage,
+              endCursor: last === undefined
+                ? null
+                : Buffer.from(JSON.stringify(last.voter), 'utf8').toString('base64url'),
+            },
+          };
         },
         executionImpact: () => failUnavailable('executionImpact'),
-        delegateMetrics: () => failUnavailable('delegateMetrics'),
+        delegateMetrics: async (
+          _root: unknown,
+          args: { delegate: string },
+          context: GraphqlContext,
+        ) => {
+          const row = await context.db
+            .selectFrom('votes')
+            .select(({ fn }) => [
+              fn.countAll<number>().as('votes_cast'),
+              fn.max('ledger').as('last_vote_ledger'),
+            ])
+            .where('voter', '=', args.delegate)
+            .executeTakeFirst();
+          const [metrics] = await delegateMetricsFor(context.db, [
+            {
+              address: args.delegate,
+              votesCast: Number(row?.votes_cast ?? 0),
+              lastVoteLedger: Number(row?.last_vote_ledger ?? 0),
+            },
+          ]);
+          if (metrics === undefined) {
+            throw new GraphQLError('delegateMetrics produced no value');
+          }
+          return metrics;
+        },
         indexerHealth: async (_root: unknown, _args: unknown, context: GraphqlContext) => {
           const health = await context.health.get();
           const cursor = await context.db.selectFrom('ingest_cursors').select(({ fn }) => fn.max('last_ledger').as('cursor')).executeTakeFirst();

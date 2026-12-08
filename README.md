@@ -201,7 +201,14 @@ hash-verified here but full decode integration remains planned — see limitatio
   (attribution is per-contract), so those rows stay `UNVERIFIED` and produce no
   proposal rows. Projection is therefore integration-tested from stored decode
   records rather than from a committed verified `proposal_created` capture.
-  `executionImpact` and `delegateMetrics` remain explicit unavailable errors.
+  `executionImpact` remains an explicit unavailable error: the indexer captures
+  no `simulateTransaction` response, so there is no observed resource usage to
+  estimate from.
+- **Delegate metrics are counts, not power.** `delegateMetrics` sums verified
+  `vote_cast` rows and divides by the published denominator (see
+  `docs/metrics.md`). `delegatedPower` is the literal `unverified`: the
+  checkpointed votes contract is not read, so there is no power figure to
+  report — it is never filled with a zero.
 - **Risk context is minimal.** The indexer passes the governor id (so
   `self_call` can fire) but has no treasury address list or value threshold, so
   contextual rules that need them do not fire. The parser's matched-rule string

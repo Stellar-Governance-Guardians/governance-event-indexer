@@ -11,6 +11,7 @@
  * live ingestion and fixture replay produce identical projections.
  */
 
+import type { EventSource, ProposalState, VoteSupport } from '../db/index.js';
 import type { RawEventRow } from './normalize.js';
 import {
   decodeScript3Proposal,
@@ -26,6 +27,11 @@ export interface ProposalProjection {
   created_tx_hash: string;
   proposer: string | null;
   title: string | null;
+  description: string | null;
+  /** No lifecycle event has been seen yet: the state is unknown, not OPEN. */
+  state: ProposalState;
+  vote_start: number | null;
+  vote_end: number | null;
   calls: DecodedCallJson[];
   decoding: 'VERIFIED' | 'UNVERIFIED';
   parser_version: string;
@@ -130,8 +136,128 @@ export function projectProposal(
     created_tx_hash: raw.tx_hash,
     proposer: created.proposer,
     title: created.title,
+    description: created.description,
+    state: 'UNVERIFIED',
+    vote_start: Number.isSafeInteger(created.vote_start) ? created.vote_start : null,
+    vote_end: Number.isSafeInteger(created.vote_end) ? created.vote_end : null,
     calls,
     decoding,
     parser_version: decoded.parserVersion,
   };
+}
+
+export interface VoteProjection {
+  contract_id: string;
+  proposal_id: string;
+  voter: string;
+  support: VoteSupport;
+  /** i128 as a lossless decimal string. */
+  amount: string;
+  ledger: number;
+  tx_hash: string;
+  event_index: number;
+  source: EventSource;
+  decoding: 'VERIFIED' | 'UNVERIFIED';
+}
+
+interface Script3VotePayload {
+  proposal_id: number;
+  voter: string;
+  support: number;
+  amount: string;
+}
+
+/** Structural check for a Script3 `vote_cast` payload (u32 id, i128 amount). */
+export function asScript3VotePayload(value: unknown): Script3VotePayload | undefined {
+  if (!isRecord(value)) return undefined;
+  const { proposal_id: proposalId, voter, support, amount } = value;
+  if (typeof proposalId !== 'number' || !Number.isSafeInteger(proposalId) || proposalId < 0) {
+    return undefined;
+  }
+  if (typeof voter !== 'string' || voter === '') return undefined;
+  if (typeof support !== 'number' || !Number.isSafeInteger(support)) return undefined;
+  // i128 arrives as a decimal string; a non-string would silently lose precision.
+  if (typeof amount !== 'string' || !/^-?\d+$/.test(amount)) return undefined;
+  return { proposal_id: proposalId, voter, support, amount };
+}
+
+/**
+ * Support values are the governor's own encoding (0 against, 1 for, 2 abstain).
+ * Anything outside that set is stored as UNVERIFIED and excluded from tally
+ * sums — never folded into AGAINST.
+ */
+export function supportFromCode(code: number): VoteSupport {
+  switch (code) {
+    case 0:
+      return 'AGAINST';
+    case 1:
+      return 'FOR';
+    case 2:
+      return 'ABSTAIN';
+    default:
+      return 'UNVERIFIED';
+  }
+}
+
+/**
+ * Project one stored decode record into the votes table. Returns `undefined`
+ * for anything that is not a VERIFIED vote event with the documented shape.
+ */
+export function projectVote(
+  raw: RawEventRow,
+  decoded: DecodedEventRecord,
+): VoteProjection | undefined {
+  if (decoded.decoding !== 'VERIFIED') return undefined;
+  const payload = isRecord(decoded.payload) ? decoded.payload['normalized'] : undefined;
+  const vote = asScript3VotePayload(payload);
+  if (vote === undefined) return undefined;
+  return {
+    contract_id: raw.contract_id,
+    proposal_id: String(vote.proposal_id),
+    voter: vote.voter,
+    support: supportFromCode(vote.support),
+    amount: vote.amount,
+    ledger: raw.ledger,
+    tx_hash: raw.tx_hash,
+    event_index: raw.event_index,
+    source: raw.source,
+    decoding: 'VERIFIED',
+  };
+}
+
+export interface ProposalStateProjection {
+  contract_id: string;
+  proposal_id: string;
+  state: ProposalState;
+}
+
+const LIFECYCLE_STATES: Record<string, ProposalState> = {
+  open: 'OPEN',
+  successful: 'SUCCESSFUL',
+  defeated: 'DEFEATED',
+  executed: 'EXECUTED',
+  expired: 'EXPIRED',
+  canceled: 'CANCELED',
+};
+
+/**
+ * Project a lifecycle event (`proposal_voting_closed`, `proposal_executed`,
+ * `proposal_canceled`, `proposal_expired`) onto the proposal row. A status the
+ * adapter rendered but this map does not know stays UNVERIFIED.
+ */
+export function projectProposalState(
+  raw: RawEventRow,
+  decoded: DecodedEventRecord,
+): ProposalStateProjection | undefined {
+  if (decoded.decoding !== 'VERIFIED') return undefined;
+  const payload = isRecord(decoded.payload) ? decoded.payload['normalized'] : undefined;
+  if (!isRecord(payload)) return undefined;
+  const id = payload['proposal_id'];
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return undefined;
+
+  const rawStatus = payload['status'];
+  const state =
+    typeof rawStatus === 'string' ? LIFECYCLE_STATES[rawStatus.toLowerCase()] : undefined;
+  if (state === undefined) return undefined;
+  return { contract_id: raw.contract_id, proposal_id: String(id), state };
 }

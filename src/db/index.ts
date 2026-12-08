@@ -67,10 +67,45 @@ export interface ProposalsTable {
   created_tx_hash: string;
   proposer: string | null;
   title: string | null;
+  description: string | null;
+  /**
+   * Lifecycle state from a verified lifecycle event, or UNVERIFIED when no
+   * such event and no captured chain read exist. Never defaulted to OPEN.
+   */
+  state: ProposalState;
+  vote_start: number | null;
+  vote_end: number | null;
   /** parser `DecodedCall[]`, kept verbatim for provenance-mapped reads. */
   calls: ColumnType<unknown, string, string>;
   decoding: DecodingStatus;
   parser_version: string;
+  projected_at: ColumnType<Date, string | Date | undefined, string | Date>;
+}
+
+export type ProposalState =
+  | 'OPEN'
+  | 'SUCCESSFUL'
+  | 'DEFEATED'
+  | 'EXPIRED'
+  | 'EXECUTED'
+  | 'CANCELED'
+  | 'UNVERIFIED';
+
+export type VoteSupport = 'AGAINST' | 'FOR' | 'ABSTAIN' | 'UNVERIFIED';
+
+export interface VotesTable {
+  /** Governor contract that emitted `vote_cast` (part of the identity). */
+  contract_id: string;
+  proposal_id: string;
+  voter: string;
+  support: VoteSupport;
+  /** i128, lossless decimal string. */
+  amount: string;
+  ledger: number;
+  tx_hash: string;
+  event_index: number;
+  source: EventSource;
+  decoding: DecodingStatus;
   projected_at: ColumnType<Date, string | Date | undefined, string | Date>;
 }
 
@@ -96,6 +131,7 @@ export interface Database {
   raw_events: RawEventsTable;
   decoded_events: DecodedEventsTable;
   proposals: ProposalsTable;
+  votes: VotesTable;
   ingest_cursors: IngestCursorsTable;
   ingest_gaps: IngestGapsTable;
 }

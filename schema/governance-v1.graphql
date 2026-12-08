@@ -39,6 +39,54 @@ type DecodedCall {
   risk: RiskClassification!
 }
 
+enum ProposalState {
+  OPEN
+  SUCCESSFUL
+  DEFEATED
+  EXPIRED
+  EXECUTED
+  CANCELED
+  """The state could not be read or decoded; never guessed from events alone."""
+  UNVERIFIED
+}
+
+enum TallySource {
+  """Read from the governor's own vote count (captured chain read, or live call)."""
+  CHAIN_READ
+  """Summed from verified vote events; used only when no chain read exists."""
+  EVENT_SUM
+  """No tally available. The counts are empty strings and verified is false."""
+  UNAVAILABLE
+}
+
+type ProposalTally {
+  """Vote weights as decimal strings: i128 does not fit a GraphQL Int."""
+  against: String!
+  for: String!
+  abstain: String!
+  source: TallySource!
+  """False when the two sources disagree, or when only one unverified source exists."""
+  verified: Boolean!
+}
+
+enum VoteSupport {
+  AGAINST
+  FOR
+  ABSTAIN
+  UNVERIFIED
+}
+
+type Vote {
+  voter: String!
+  support: VoteSupport!
+  amount: String!
+  ledger: Int!
+  txHash: String!
+  """'live' or 'fixture-replay' — the two are never mixed silently."""
+  source: String!
+  decoding: DecodingStatus!
+}
+
 type DecodedProposal {
   """Adapter id, or the literal 'unverified'. Never guessed."""
   governor: String!
@@ -46,6 +94,50 @@ type DecodedProposal {
   proposer: String
   calls: [DecodedCall!]!
   decoding: DecodingStatus!
+  title: String
+  description: String
+  """On-chain state; UNVERIFIED when no captured or live read exists."""
+  state: ProposalState!
+  createdLedger: Int
+  voteStart: Int
+  voteEnd: Int
+  """null when no tally source is available at all."""
+  tally: ProposalTally
+  votes: [Vote!]!
+  """Union of the risk rules matched by this proposal's calls, deduplicated."""
+  riskFlags: [RiskClassification!]!
+}
+
+type ProposalSummary {
+  governor: String!
+  governorContract: String!
+  proposalId: String!
+  title: String
+  state: ProposalState!
+  createdLedger: Int!
+  decoding: DecodingStatus!
+  tally: ProposalTally
+  riskFlags: [RiskClassification!]!
+}
+
+type ProposalEdge {
+  cursor: String!
+  node: ProposalSummary!
+}
+
+type ProposalConnection {
+  edges: [ProposalEdge!]!
+  pageInfo: PageInfo!
+}
+
+type DelegateEdge {
+  cursor: String!
+  node: DelegateMetrics!
+}
+
+type DelegateConnection {
+  edges: [DelegateEdge!]!
+  pageInfo: PageInfo!
 }
 
 type NormalizedEvent {
@@ -98,6 +190,17 @@ type Query {
   ): EventConnection!
 
   proposal(proposalId: String!, governorContract: String!): DecodedProposal
+
+  """Indexed proposals, newest first. Keyset cursor; no offset paging."""
+  proposals(
+    governorContract: String
+    state: ProposalState
+    first: Int = 50
+    after: String
+  ): ProposalConnection!
+
+  """Delegates seen in the indexed events, ordered by address."""
+  delegates(first: Int = 50, after: String): DelegateConnection!
 
   """Dry-run impact estimate for a proposal. Every field is labeled estimate."""
   executionImpact(proposalId: String!, governorContract: String!): ExecutionImpact!

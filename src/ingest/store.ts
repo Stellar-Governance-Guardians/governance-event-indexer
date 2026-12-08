@@ -8,7 +8,7 @@ import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database, EventSource } from '../db/index.js';
 import type { RawEventRow } from './normalize.js';
 import { decodeStoredEvent, type DecodedEventRecord } from '../parser/wasm.js';
-import { projectProposal } from './project.js';
+import { projectProposal, projectProposalState, projectVote } from './project.js';
 
 export type Db = Kysely<Database> | Transaction<Database>;
 
@@ -118,6 +118,9 @@ export async function persistProposals(db: Db, records: readonly StoredDecode[])
       created_tx_hash: sql`excluded.created_tx_hash`,
       proposer: sql`excluded.proposer`,
       title: sql`excluded.title`,
+      description: sql`excluded.description`,
+      vote_start: sql`excluded.vote_start`,
+      vote_end: sql`excluded.vote_end`,
       calls: sql`excluded.calls`,
       decoding: sql`excluded.decoding`,
       parser_version: sql`excluded.parser_version`,
@@ -125,6 +128,70 @@ export async function persistProposals(db: Db, records: readonly StoredDecode[])
     }))
     .execute();
   return projections.length;
+}
+
+/**
+ * Persist the vote projection for a batch of decode records. Idempotent:
+ * re-processing the same event refreshes the decoded support/amount (a parser
+ * pin bump can improve them) under the event's own key.
+ *
+ * Returns the number of vote rows projected.
+ */
+export async function persistVotes(db: Db, records: readonly StoredDecode[]): Promise<number> {
+  const projections = records
+    .map(({ raw, decoded }) => projectVote(raw, decoded))
+    .filter((v): v is NonNullable<typeof v> => v !== undefined);
+  if (projections.length === 0) return 0;
+  const unique = new Map<string, (typeof projections)[number]>();
+  for (const vote of projections) {
+    unique.set(
+      `${vote.contract_id}|${vote.proposal_id}|${vote.voter}|${vote.ledger}|${vote.tx_hash}|${vote.event_index}`,
+      vote,
+    );
+  }
+  await db
+    .insertInto('votes')
+    .values([...unique.values()])
+    .onConflict((oc) =>
+      oc
+        .columns(['contract_id', 'proposal_id', 'voter', 'ledger', 'tx_hash', 'event_index'])
+        .doUpdateSet({
+          support: sql`excluded.support`,
+          amount: sql`excluded.amount`,
+          source: sql`excluded.source`,
+          decoding: sql`excluded.decoding`,
+          projected_at: sql`now()`,
+        }),
+    )
+    .execute();
+  return unique.size;
+}
+
+/**
+ * Apply lifecycle events (`proposal_voting_closed`, `proposal_executed`, …) to
+ * existing proposal rows. Never inserts: a lifecycle event whose
+ * `proposal_created` row is missing leaves the table untouched rather than
+ * synthesizing a proposal. Returns the number of rows updated.
+ */
+export async function persistProposalStates(
+  db: Db,
+  records: readonly StoredDecode[],
+): Promise<number> {
+  const projections = records
+    .map(({ raw, decoded }) => projectProposalState(raw, decoded))
+    .filter((s): s is NonNullable<typeof s> => s !== undefined);
+  if (projections.length === 0) return 0;
+  let updated = 0;
+  for (const projection of projections) {
+    const result = await db
+      .updateTable('proposals')
+      .set({ state: projection.state })
+      .where('contract_id', '=', projection.contract_id)
+      .where('proposal_id', '=', projection.proposal_id)
+      .executeTakeFirst();
+    updated += Number(result.numUpdatedRows ?? 0);
+  }
+  return updated;
 }
 
 export async function getCursor(db: Db, contractId: string): Promise<number | undefined> {
@@ -207,6 +274,8 @@ export async function commitWindow(
     const inserted = await insertRawEvents(trx, args.rows);
     const decoded = await persistDecodedEvents(trx, args.rows);
     await persistProposals(trx, decoded);
+    await persistVotes(trx, decoded);
+    await persistProposalStates(trx, decoded);
     await advanceCursor(trx, args.contractId, args.windowEnd);
     return inserted;
   });
