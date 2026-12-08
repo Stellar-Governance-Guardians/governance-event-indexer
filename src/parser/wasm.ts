@@ -5,6 +5,15 @@ import { readFileSync } from 'node:fs';
 interface ParserWasm {
   matches_event(contractId: string, ledger: number, txHash: string, topicsJson: string, value: string): boolean;
   normalize_event(contractId: string, ledger: number, txHash: string, topicsJson: string, value: string): string;
+  /** Present from parser `0.1.0-alpha.4`; absent in older pins. */
+  normalize_event_for_contract?(
+    governorContractId: string,
+    contractId: string,
+    ledger: number,
+    txHash: string,
+    topicsJson: string,
+    value: string,
+  ): string | undefined;
   script3_decode_proposal(stateJson: string, riskContextJson: string): string;
 }
 
@@ -163,8 +172,72 @@ export interface DecodedEventRecord {
   decoding: 'VERIFIED' | 'UNVERIFIED';
 }
 
-export function decodeStoredEvent(row: Parameters<typeof normalizeStoredEvent>[0]): DecodedEventRecord {
-  const normalized = normalizeStoredEvent(row);
+export interface DecodeOptions {
+  /**
+   * Governor contracts to decode through the Script3 adapter bound to that
+   * contract id, instead of the parser's default deployment. Replay passes the
+   * governor recorded by the fixture's provenance; live ingestion passes
+   * nothing, because the registry only knows the deployments it pins.
+   */
+  boundGovernors?: readonly string[];
+}
+
+/**
+ * Decode through the Script3 adapter bound to `governorContractId`.
+ *
+ * Returns `undefined` when the pinned artifact is too old to expose the
+ * binding, or when the event does not belong to that governor — the caller then
+ * falls back to the default path, which keeps the row unverified. It never
+ * guesses a shape.
+ */
+function normalizeWithBoundGovernor(
+  row: Parameters<typeof normalizeStoredEvent>[0],
+  governorContractId: string,
+): NormalizedGraphqlEvent | undefined {
+  const bound = loadParser().normalize_event_for_contract;
+  if (bound === undefined) return undefined;
+  if (row.contractId !== governorContractId) return undefined;
+  try {
+    const raw = bound(
+      governorContractId,
+      row.contractId,
+      row.ledger,
+      row.txHash,
+      JSON.stringify(row.topics),
+      row.value,
+    );
+    if (raw === undefined) return undefined;
+    const decoded = JSON.parse(raw) as {
+      governor: string;
+      topics: string[];
+      ledger: number;
+      tx_hash: string;
+      contract_id: string;
+      payload: unknown;
+      decoding: 'verified' | 'unverified';
+    };
+    return {
+      governor: decoded.governor,
+      topics: decoded.topics,
+      ledger: decoded.ledger,
+      txHash: decoded.tx_hash,
+      contractId: decoded.contract_id,
+      payload: { normalized: decoded.payload, rawTopics: row.topics, rawValue: row.value, source: row.source },
+      decoding: decoded.decoding === 'verified' ? 'VERIFIED' : 'UNVERIFIED',
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function decodeStoredEvent(
+  row: Parameters<typeof normalizeStoredEvent>[0],
+  options: DecodeOptions = {},
+): DecodedEventRecord {
+  const bound = options.boundGovernors?.find((id) => id === row.contractId);
+  const normalized =
+    (bound === undefined ? undefined : normalizeWithBoundGovernor(row, bound)) ??
+    normalizeStoredEvent(row);
   return {
     parserVersion: parserVersion(),
     governor: normalized.governor,

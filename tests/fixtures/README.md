@@ -24,6 +24,28 @@ captured from live Stellar testnet — SDF public RPC
 `vote_cast` at ledger 5035908, tx
 `ddef35404ed2fbef74c1e2324af631398aed9949ff2c7586d56d7cb17bfbea38`.
 
+## replay/seed-v3/
+
+Byte-identical copies of two capture files from
+`Stellar-Governance-Guardians/soroban-governance-parser` at commit
+`96c507c6cef` (the PR that committed the corpus), directory
+`tests/fixtures/seed-v3/rpc/`:
+
+| file | sha256 | contents |
+|---|---|---|
+| `0214-getEvents-events-script3Governor-6091153-p1.json` | `bd63c3b06fd11d97b6df2208d0bafefc87a7e6b7c010a7581cf8fdc46f7f36eb` | 17 `getEvents` events of the seed-v3 `script3Governor` (`CAH7DDNS6BH5TI7ENGCXA54ONVQAI3DDF3JYPQLBHEAAVK34VQEQNBSI`, deployed at ledger 6091153): 6 `proposal_created`, 11 `vote_cast` |
+| `0215-getEvents-events-script3Governor-6091153-p2.json` | `5ddf60cad0bcfd63caa09af9f8fa912c2456cbdf8c9c6b2aa08b0bd83528666f` | the empty continuation page (`cursor` exhausted), kept because "no more events" is itself evidence |
+
+Captured from live testnet by the parser's `seed-capture` workflow on
+2026-12-05; every event was cross-checked against its transaction meta by the
+parser's byte-level differential test, so these are the events the transactions
+really emitted.
+
+That governor is **not** in the pinned registry (`deployments.json` lists the
+seed-v2 deployments only), so `tests/integration/replay-corpus.test.ts` replays
+it with an explicit `boundGovernors` entry — the same thing the `--governor`
+flag does. Replay never infers which adapter owns an id it does not pin.
+
 ## Replaying
 
 ```bash
