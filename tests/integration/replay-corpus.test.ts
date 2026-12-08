@@ -92,7 +92,7 @@ describe('replaying the committed seed-v3 corpus', () => {
       // Every row came from a verified decode, not from a fallback.
       for (const row of rows) {
         expect(row.decoding).toBe('VERIFIED');
-        expect(row.governor).toBe('script3');
+        expect(row.governor).toBe('script3-soroban-governor');
         expect(row.title ?? '').not.toBe('');
       }
 
